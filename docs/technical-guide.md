@@ -76,7 +76,7 @@ flowchart LR
     Postgres[(PostgreSQL + PostGIS<br/>position history)]
     WS[WebSocket gateway<br/>Spring WebSocket]
     API[REST API]
-    Frontend[Next.js + React + Leaflet]
+    Frontend[Angular + Leaflet]
     OSRM[OSRM routing service]
 
     OSRM --> Simulator
@@ -104,7 +104,7 @@ Simulator, tracking, stream processing, REST and WebSocket components run inside
 | Area | Technology |
 | --- | --- |
 | Backend | Java 21, Spring Boot, Spring Kafka, Spring WebSocket |
-| Frontend | TypeScript, Next.js, React, Leaflet |
+| Frontend | TypeScript, Angular, Leaflet |
 | Messaging | Kafka |
 | Stream processing | Kafka Streams |
 | Live state | Redis |
@@ -119,7 +119,7 @@ Simulator, tracking, stream processing, REST and WebSocket components run inside
 ```text
 .
 +-- backend/              # Spring Boot backend, simulator, Kafka consumers, Redis/PostGIS projection
-+-- frontend/             # Next.js dashboard
++-- frontend/             # Angular dashboard
 +-- docs/screenshots/     # Dashboard screenshots used in this README
 +-- infra/osrm/           # OSRM data location and setup notes
 +-- scripts/              # OSRM preprocessing scripts
@@ -153,7 +153,7 @@ Start everything:
 docker compose up -d
 ```
 
-On a fresh clone, Compose builds missing application images automatically. The first start downloads base images, Java/Node dependencies and OSRM data, so it can take several minutes. Maven, npm and Next.js caches speed up subsequent builds. After changing source code or pulling updates, run `docker compose up -d --build` to rebuild existing images.
+On a fresh clone, Compose builds missing application images automatically. The first start downloads base images, Java/Node dependencies and OSRM data, so it can take several minutes. Maven, npm and Angular caches speed up subsequent builds. After changing source code or pulling updates, run `docker compose up -d --build` to rebuild existing images.
 
 Compose manages container and network names within each project. Run the command from the cloned repository directory. Docker Desktop must be running, internet access is needed on the first start, and the published ports (including 3000 and 8080) must be free. The frontend starts after the backend is healthy.
 

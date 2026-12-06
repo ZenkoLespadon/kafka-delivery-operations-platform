@@ -1,0 +1,44 @@
+<main class="dashboard">
+    <section class="map-panel" aria-label="Delivery map">
+        <delivery-driver-map [drivers]="data.drivers()" [trails]="data.trails()" [selected]="selectedDriver()" />
+    </section>
+
+    <aside class="side-panel">
+        <header>
+            <h1>Delivery Operations</h1>
+            <p class="status" [class.connected]="data.connected()" [class.disconnected]="!data.connected()">
+                {{ data.connected() ? "WebSocket connected" : "WebSocket disconnected" }}
+            </p>
+            <p class="meta">Drivers: {{ data.drivers().length }}</p>
+            @if (operationStats(); as stats) {
+                <div class="operation-summary" aria-label="Parcel operation summary">
+                    <span>Parcels: {{ stats.deliveredParcels }}/{{ stats.totalParcels }} delivered</span>
+                    <span>Active: {{ stats.activeParcels }}</span>
+                    <span>Waiting: {{ stats.pendingParcels }}</span>
+                    <span>Operation remaining time: {{ formatEta(stats.estimatedOperationEtaSeconds) }}</span>
+                </div>
+            }
+            <p class="meta">Last update: {{ data.lastUpdate() ?? "none" }}</p>
+        </header>
+
+        <div class="toolbar">
+            <label for="driver-sort">Sort</label>
+            <select id="driver-sort" #sort [value]="sortMode()" (change)="changeSort(sort.value)">
+                @for (option of sortOptions; track option.value) {
+                    <option [value]="option.value">{{ option.label }}</option>
+                }
+            </select>
+        </div>
+
+        <delivery-kafka-panel [activity]="data.activity()" [alerts]="data.alerts()" />
+
+        <section class="driver-list" aria-label="Drivers">
+            @for (driver of sortedDrivers(); track driver.driverId) {
+                <delivery-driver-card
+                    [driver]="driver"
+                    [selected]="selectedId() === driver.driverId"
+                    (toggle)="toggleDriver(driver.driverId)" />
+            }
+        </section>
+    </aside>
+</main>

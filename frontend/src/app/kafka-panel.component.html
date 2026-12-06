@@ -1,0 +1,34 @@
+@let stats = activity();
+<section class="kafka-panel" aria-label="Kafka activity and stream alerts">
+    <button type="button" class="panel-toggle-row" [attr.aria-expanded]="!collapsed()" (click)="collapsed.set(!collapsed())">
+        <span>Kafka Activity / Stream Alerts</span>
+        <span>{{ stats ? stats.gpsEventsPerSecond.toFixed(1) + " GPS/s" : "waiting" }} | {{ alerts().length }} alerts | {{ collapsed() ? "show" : "hide" }}</span>
+    </button>
+    @if (!collapsed()) {
+        <dl class="kafka-metrics">
+            <div><dt>GPS produced</dt><dd>{{ stats?.gpsEventsProduced ?? 0 }}</dd></div>
+            <div><dt>GPS consumed</dt><dd>{{ stats?.gpsEventsConsumed ?? 0 }}</dd></div>
+            <div><dt>Assignments</dt><dd>{{ stats?.deliveryEventsProduced ?? 0 }}</dd></div>
+            <div><dt>Estimate events</dt><dd>{{ stats?.etaEventsProduced ?? 0 }}</dd></div>
+            <div><dt>Geofence</dt><dd>{{ stats?.geofenceEventsProduced ?? 0 }}</dd></div>
+            <div><dt>DLQ</dt><dd [class.danger-text]="(stats?.deadLetterEventsProduced ?? 0) > 0">{{ stats?.deadLetterEventsProduced ?? 0 }}</dd></div>
+        </dl>
+        <div class="topic-strip" aria-label="Recently touched Kafka topics">
+            @for (topic of stats?.recentlyTouchedTopics ?? []; track topic) {
+                <span>{{ topic }}</span>
+            }
+        </div>
+        <div class="alert-feed" aria-label="Kafka Streams delay alerts">
+            <div class="panel-title-row"><h3>Streams Alerts</h3><span>{{ alerts().length }}</span></div>
+            @for (alert of recentAlerts(); track $index) {
+                <article class="alert-item" [class.warning]="alert.severity === 'WARNING'" [class.critical]="alert.severity === 'CRITICAL'">
+                    <strong>{{ alert.severity }} {{ alert.alertType }}</strong>
+                    <span>{{ alert.driverId ?? "all drivers" }}</span>
+                    <p>{{ alert.message }}</p>
+                </article>
+            } @empty {
+                <p class="empty-feed">No aggregated delay alert yet</p>
+            }
+        </div>
+    }
+</section>

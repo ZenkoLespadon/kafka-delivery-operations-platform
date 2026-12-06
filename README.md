@@ -58,12 +58,12 @@ flowchart LR
     Tracking -->|dead-letter-events| Kafka
     Alerts --> Redis
     Redis --> API[REST / WebSocket gateway]
-    API --> Dashboard[Next.js / Leaflet dashboard]
+    API --> Dashboard[Angular / Leaflet dashboard]
 ```
 
 The simulator, consumers, stream topology and API run in **one Spring Boot application**, with separate internal responsibilities. This keeps the local demo manageable while making the event flow explicit.
 
-**Stack:** Java 21, Spring Boot, Spring Kafka, Kafka Streams, PostgreSQL/PostGIS, Redis, TypeScript, Next.js, React, Leaflet, WebSocket, OSRM, Docker Compose, JUnit and Testcontainers.
+**Stack:** Java 21, Spring Boot, Spring Kafka, Kafka Streams, PostgreSQL/PostGIS, Redis, TypeScript, Angular, Leaflet, WebSocket, OSRM, Docker Compose, JUnit and Testcontainers.
 
 ## What The Backend Demonstrates
 

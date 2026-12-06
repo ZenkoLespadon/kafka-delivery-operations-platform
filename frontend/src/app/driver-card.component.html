@@ -1,0 +1,45 @@
+@let state = driver();
+<article class="driver-card" [class.selected]="selected()"
+    [class.delay-warning]="delay() === 'warning'" [class.delay-danger]="delay() === 'danger'">
+    <button class="driver-card-toggle" type="button" [attr.aria-expanded]="selected()" (click)="toggle.emit()">
+        <span class="driver-summary-header">
+            <span class="driver-swatch" [style.background-color]="color()" aria-hidden="true"></span>
+            <span class="driver-identity">
+                <strong>{{ state.driverId }}</strong>
+                <span>Driver #{{ index() }}</span>
+            </span>
+            <span class="driver-status">{{ state.parcelStatus ?? "none" }}</span>
+        </span>
+        <span class="progress-row">
+            <span class="progress-track" aria-hidden="true">
+                <span class="progress-fill" [style.width.%]="state.progressPercent" [style.background-color]="color()"></span>
+            </span>
+            <strong>{{ state.progressPercent.toFixed(1) }}%</strong>
+        </span>
+    </button>
+    @if (selected()) {
+        <dl class="driver-metrics">
+            <div><dt>Speed</dt><dd>{{ state.speedKmh.toFixed(1) }} km/h</dd></div>
+            <div>
+                <dt>Parcel</dt>
+                <dd>{{ state.parcelId ?? "none" }}<span class="parcel-count">{{ state.driverDeliveredParcels }}/{{ state.driverAssignedParcels }}</span></dd>
+            </div>
+            <div><dt>Driver status</dt><dd>{{ state.status }}</dd></div>
+            <div><dt>Parcel status</dt><dd>{{ state.parcelStatus ?? "none" }}</dd></div>
+            <div><dt>Pickup point</dt><dd>{{ state.pickupName ?? "none" }}</dd></div>
+            <div><dt>Delivery</dt><dd>{{ state.deliveryId ?? "none" }}</dd></div>
+            <div><dt>Delivery status</dt><dd>{{ state.deliveryStatus ?? "none" }}</dd></div>
+            <div><dt>Initial estimate</dt><dd>{{ formatEta(state.initialEtaSeconds) }}</dd></div>
+            <div><dt>Remaining time</dt><dd>{{ formatEta(state.currentEtaSeconds) }}</dd></div>
+            <div>
+                <dt>Projected delay</dt>
+                <dd [class.warning-text]="delay() === 'warning'" [class.danger-text]="delay() === 'danger'">{{ formatDelay(state.delaySeconds) }}</dd>
+            </div>
+            <div><dt>Position</dt><dd>{{ formatPoint(state) }}</dd></div>
+            <div><dt>Pickup</dt><dd>{{ formatPoint(state.pickup) }}</dd></div>
+            <div><dt>Dropoff</dt><dd>{{ formatPoint(state.dropoff) }}</dd></div>
+            <div><dt>Destination</dt><dd>{{ state.routeEndLat.toFixed(5) }}, {{ state.routeEndLng.toFixed(5) }}</dd></div>
+            <div><dt>Updated</dt><dd>{{ formatTime(state.eventTimestamp) }}</dd></div>
+        </dl>
+    }
+</article>

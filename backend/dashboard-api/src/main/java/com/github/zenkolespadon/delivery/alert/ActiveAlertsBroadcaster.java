@@ -8,19 +8,19 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 @Component
-class RecentAlertsBroadcaster {
-    private final RecentAlertRepository repository;
+class ActiveAlertsBroadcaster {
+    private final ActiveDeliveryAlerts alerts;
     private final SimpMessagingTemplate messaging;
     private List<DeliveryAlertEvent> previous = List.of();
 
-    RecentAlertsBroadcaster(RecentAlertRepository repository, SimpMessagingTemplate messaging) {
-        this.repository = repository;
+    ActiveAlertsBroadcaster(ActiveDeliveryAlerts alerts, SimpMessagingTemplate messaging) {
+        this.alerts = alerts;
         this.messaging = messaging;
     }
 
     @Scheduled(fixedDelay = 2000)
     void broadcast() {
-        var current = repository.findRecent();
+        var current = alerts.findActive();
         if (!previous.equals(current)) {
             messaging.convertAndSend("/topic/kafka/alerts", current);
             previous = current;

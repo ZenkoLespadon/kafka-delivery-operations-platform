@@ -9,4 +9,5 @@ public record DelayObservation(
         long delaySeconds,
         Instant eventTimestamp
 ) {
+    public static final long CRITICAL_DELAY_SECONDS = 300;
 }

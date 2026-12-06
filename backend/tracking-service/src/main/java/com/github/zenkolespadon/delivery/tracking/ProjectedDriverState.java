@@ -1,14 +1,22 @@
 package com.github.zenkolespadon.delivery.tracking;
 
+import com.github.zenkolespadon.delivery.event.DelayObservation;
 import com.github.zenkolespadon.delivery.event.GpsEvent;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 final class ProjectedDriverState {
     private ProjectedDriverState() {
     }
 
-    static DriverLiveState from(GpsEvent event) {
+    static DriverLiveState from(GpsEvent event, DriverLiveState previous) {
+        String runId = GpsEventPolicy.runId(event);
+        boolean sameDelivery = previous != null && runId.equals(previous.simulationRunId())
+                && Objects.equals(event.deliveryId(), previous.deliveryId());
+        Instant delayedSince = sameDelivery ? previous.delayedSince() : null;
+        Instant criticallyDelayedSince = sameDelivery ? previous.criticallyDelayedSince() : null;
         return new DriverLiveState(
                 event.driverId(),
                 event.deliveryId(),
@@ -44,7 +52,13 @@ final class ProjectedDriverState {
                 event.status().name(),
                 event.eventTimestamp(),
                 event.sequenceNumber(),
-                GpsEventPolicy.runId(event)
+                runId,
+                thresholdStart(event, 1, delayedSince),
+                thresholdStart(event, DelayObservation.CRITICAL_DELAY_SECONDS, criticallyDelayedSince)
         );
+    }
+
+    private static Instant thresholdStart(GpsEvent event, long threshold, Instant previousStart) {
+        return event.delaySeconds() >= threshold ? Objects.requireNonNullElse(previousStart, event.eventTimestamp()) : null;
     }
 }

@@ -52,7 +52,7 @@ public class PositionStore {
         }
 
         if (order == GpsEventPolicy.Order.CURRENT) {
-            current = updateCursor(event);
+            current = updateCursor(event, current);
             if (event.delaySeconds() > 0) {
                 var observation = new DelayObservation(event.eventId(), GpsEventPolicy.runId(event), event.driverId(),
                         event.delaySeconds(), event.eventTimestamp());
@@ -86,9 +86,17 @@ public class PositionStore {
                 .param("runId", GpsEventPolicy.runId(event)).update() == 1;
     }
 
-    private LivePosition updateCursor(GpsEvent event) {
+    private LivePosition updateCursor(GpsEvent event, LivePosition current) {
+        DriverLiveState previous = null;
+        if (current != null) {
+            try {
+                previous = json.readValue(current.json(), DriverLiveState.class);
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("Could not deserialize tracking state", e);
+            }
+        }
         var position = new LivePosition(event.driverId(), GpsEventPolicy.runVersion(event), event.eventTimestamp(),
-                event.sequenceNumber(), serialize(ProjectedDriverState.from(event)));
+                event.sequenceNumber(), serialize(ProjectedDriverState.from(event, previous)));
         jdbc.sql("""
                 UPDATE tracking_driver_cursor SET run_version = ?, event_timestamp = ?, sequence_number = ?, live_state = ?
                 WHERE driver_id = ?

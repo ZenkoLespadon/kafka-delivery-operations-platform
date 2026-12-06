@@ -15,4 +15,5 @@ public record DeliveryAlertEvent(
         @NotNull AlertSeverity severity,
         @NotNull Instant eventTimestamp
 ) {
+    public static final String DRIVER_DELAY_WINDOW = "DRIVER_DELAY_WINDOW";
 }

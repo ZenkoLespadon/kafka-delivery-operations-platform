@@ -63,7 +63,7 @@ export class DashboardDataService {
         this.snapshotRequests = new Subscription();
         this.loadSnapshot<DriverLiveState[]>("drivers", "/api/drivers/live", this.updateDrivers);
         this.loadSnapshot<KafkaActivity>("activity", "/api/kafka/activity", this.activityState.set);
-        this.loadSnapshot<DeliveryAlert[]>("alerts", "/api/alerts/recent", this.alertState.set);
+        this.loadSnapshot<DeliveryAlert[]>("alerts", "/api/alerts/active", this.alertState.set);
     }
 
     private loadSnapshot<T>(channel: keyof typeof this.revisions, url: string, apply: (data: T) => void): void {

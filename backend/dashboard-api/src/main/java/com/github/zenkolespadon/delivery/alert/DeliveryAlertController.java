@@ -13,13 +13,20 @@ import java.util.List;
 public class DeliveryAlertController {
 
     private final RecentAlertRepository recentAlertRepository;
+    private final ActiveDeliveryAlerts activeDeliveryAlerts;
 
-    public DeliveryAlertController(RecentAlertRepository recentAlertRepository) {
+    public DeliveryAlertController(RecentAlertRepository recentAlertRepository, ActiveDeliveryAlerts activeDeliveryAlerts) {
         this.recentAlertRepository = recentAlertRepository;
+        this.activeDeliveryAlerts = activeDeliveryAlerts;
     }
 
     @GetMapping("/recent")
     public List<DeliveryAlertEvent> recentAlerts() {
         return recentAlertRepository.findRecent();
+    }
+
+    @GetMapping("/active")
+    public List<DeliveryAlertEvent> activeAlerts() {
+        return activeDeliveryAlerts.findActive();
     }
 }

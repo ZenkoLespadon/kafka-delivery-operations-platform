@@ -17,11 +17,13 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
+import static com.github.zenkolespadon.delivery.event.DelayObservation.CRITICAL_DELAY_SECONDS;
+import static com.github.zenkolespadon.delivery.event.DeliveryAlertEvent.DRIVER_DELAY_WINDOW;
+
 @Component
 public class DelayAlertTopology {
     private static final Duration WINDOW_SIZE = Duration.ofMinutes(1);
     private static final Duration GRACE_PERIOD = Duration.ofSeconds(30);
-    private static final long CRITICAL_DELAY_SECONDS = 300;
     private static final long WARNING_EVENT_COUNT = 3;
 
     public KStream<String, DeliveryAlertEvent> build(StreamsBuilder builder) {
@@ -57,6 +59,6 @@ public class DelayAlertTopology {
 
         return new DeliveryAlertEvent(
                 "delay-window-" + sessionDriver + ":" + windowStart,
-                "DRIVER_DELAY_WINDOW", stats.driverId(), null, message, severity, stats.lastEventTimestamp());
+                DRIVER_DELAY_WINDOW, stats.driverId(), null, message, severity, stats.lastEventTimestamp());
     }
 }

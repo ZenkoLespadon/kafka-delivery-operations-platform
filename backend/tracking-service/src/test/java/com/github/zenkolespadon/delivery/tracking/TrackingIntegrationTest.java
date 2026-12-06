@@ -148,6 +148,30 @@ class TrackingIntegrationTest {
                 .contains("3 delayed observations", "Max delay = 150 s", "average delay = 100 s");
     }
 
+    @Test
+    void tracksWhenEachDelayThresholdWasLastCrossed() throws Exception {
+        Instant now = Instant.now();
+        var run = new Run("delay-recovery", now.minusSeconds(120));
+
+        send(event("critical-start", run, now, 1, 300));
+        send(event("critical-recovery", run, now.plusSeconds(1), 2, 60));
+        await().atMost(WAIT).untilAsserted(() -> {
+            var live = live(run);
+            assertThat(live.sequenceNumber()).isEqualTo(2);
+            assertThat(live.delayedSince()).isEqualTo(now);
+            assertThat(live.criticallyDelayedSince()).isNull();
+        });
+
+        send(event("delay-recovered", run, now.plusSeconds(2), 3, 0));
+        send(event("critical-again", run, now.plusSeconds(3), 4, 350));
+        await().atMost(WAIT).untilAsserted(() -> {
+            var live = live(run);
+            assertThat(live.sequenceNumber()).isEqualTo(4);
+            assertThat(live.delayedSince()).isEqualTo(now.plusSeconds(3));
+            assertThat(live.criticallyDelayedSince()).isEqualTo(now.plusSeconds(3));
+        });
+    }
+
     private void send(GpsEvent event) throws Exception {
         kafka.send(KafkaTopics.GPS, event.driverId(), event).get(10, TimeUnit.SECONDS);
     }

@@ -41,6 +41,8 @@ public record DriverLiveState(
         String status,
         Instant eventTimestamp,
         long sequenceNumber,
-        String simulationRunId
+        String simulationRunId,
+        Instant delayedSince,
+        Instant criticallyDelayedSince
 ) {
 }

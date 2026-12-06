@@ -47,46 +47,49 @@ Select a driver to focus the map and expand its parcel, pickup, delivery status,
 
 ```mermaid
 flowchart LR
-    Simulator[Delivery simulator] -->|GPS and delivery events| Kafka[(Kafka)]
+    Simulator[delivery-simulator] -->|GPS and delivery events| Kafka[(Kafka)]
     OSRM[OSRM road routing] --> Simulator
-    Kafka --> Tracking[Tracking consumer]
-    Kafka --> Streams[Kafka Streams delay aggregation]
-    Streams -->|delivery-alerts| Kafka
-    Kafka --> Alerts[Alert consumer]
+    subgraph TrackingApp[tracking-service]
+        Tracking[GPS consumer]
+        Streams[Kafka Streams]
+    end
+    Kafka -->|gps-events| Tracking
     Tracking --> Redis[(Redis live state)]
     Tracking --> PostGIS[(PostgreSQL / PostGIS history)]
-    Tracking -->|dead-letter-events| Kafka
-    Alerts --> Redis
-    Redis --> API[REST / WebSocket gateway]
+    Tracking -->|outbox and DLQ| Kafka
+    Kafka -->|validated-delay-events| Streams
+    Streams -->|delivery-alerts| Kafka
+    Kafka -->|delivery-alerts| API[dashboard-api]
+    Redis <-->|positions and recent alerts| API
     API --> Dashboard[Angular / Leaflet dashboard]
 ```
 
-The simulator, consumers, stream topology and API run in **one Spring Boot application**, with separate internal responsibilities. This keeps the local demo manageable while making the event flow explicit.
+Three Spring Boot services run and restart independently. The [simulator](backend/delivery-simulator/) owns routes and parcel cycles, [tracking](backend/tracking-service/) owns GPS ingestion and delay aggregation, and the [dashboard API](backend/dashboard-api/) serves REST and STOMP. Kafka is a separate broker, not a Spring service.
 
-**Stack:** Java 21, Spring Boot, Spring Kafka, Kafka Streams, PostgreSQL/PostGIS, Redis, TypeScript, Angular, Leaflet, WebSocket, OSRM, Docker Compose, JUnit and Testcontainers.
+**Stack:** Java 21, Spring Boot, Spring Kafka, Kafka Streams, PostgreSQL/PostGIS, Flyway, Redis, TypeScript, Angular, Leaflet, WebSocket, OSRM, Docker Compose, JUnit and Testcontainers.
 
 ## What The Backend Demonstrates
 
 | Engineering concern | Implementation |
 | --- | --- |
-| Event-driven processing | GPS records keyed by driver ID flow through Kafka into independent tracking and stream-processing consumers. |
-| Stream aggregation | Event-time, one-minute windows with a 30-second grace period aggregate delayed GPS records by driver. |
-| Invalid and duplicate events | The tracking consumer routes rejected GPS events to a DLQ and checks event IDs in Redis with a 24-hour expiry. |
+| Event-driven processing | Telemetry keyed by driver ID flows through Kafka. A PostgreSQL outbox relays validated delay observations to Kafka Streams. |
+| Stream aggregation | Event-time, one-minute windows with a 30-second grace period aggregate unique observations by driver and simulation run. |
+| Invalid and duplicate events | Invalid GPS records go to a DLQ with their original payload. A PostgreSQL unique constraint deduplicates position writes. |
 | Out-of-order telemetry | Records within a 30-second tolerance are stored in history without moving live state backwards; older records go to the DLQ. |
-| Storage boundaries | Redis serves the live projection; PostgreSQL/PostGIS persists geographical position history. |
+| Storage boundaries | Redis serves live state. PostgreSQL/PostGIS persists history and can rebuild the position projection. |
 | Reproducible startup | Compose downloads/prepares OSRM once, retries interrupted downloads and waits for service readiness. |
 | Automated verification | Testcontainers checks Kafka production/consumption and PostgreSQL/Redis projection; topology tests exercise delay alerts. |
 
-The stream topology emits a warning after three delayed GPS records in a window, or a critical alert when the maximum delay reaches five minutes. It updates alerts as the window aggregate changes.
+The topology emits a warning after three distinct delayed observations in a window, or a critical alert when the maximum delay reaches five minutes. Updates keep the same alert ID within a window.
 
-**Code to explore:** [tracking and event handling](backend/src/main/java/com/github/zenkolespadon/delivery/tracking/GpsTrackingService.java), [Kafka Streams topology](backend/src/main/java/com/github/zenkolespadon/delivery/streams/DelayAlertTopology.java), [integration tests](backend/src/test/java/com/github/zenkolespadon/delivery/DeliveryBackendIntegrationTest.java).
+**Code to explore:** [GPS ingestion and outbox](backend/tracking-service/src/main/java/com/github/zenkolespadon/delivery/tracking/PositionStore.java), [Kafka Streams topology](backend/tracking-service/src/main/java/com/github/zenkolespadon/delivery/streams/DelayAlertTopology.java), [integration tests](backend/tracking-service/src/test/java/com/github/zenkolespadon/delivery/tracking/TrackingIntegrationTest.java).
 
 ## Try The Event Pipeline
 
 1. Watch drivers move and select one to inspect its delivery.
 2. Sort by projected delay and observe the yellow/red delay indicators.
 3. Expand Kafka Activity / Stream Alerts and compare produced/consumed GPS counters.
-4. Open Kafka UI to inspect `gps-events`, `delivery-events`, `eta-updated`, `geofence-events`, `delivery-alerts` and `dead-letter-events`.
+4. Open Kafka UI to trace `gps-events` → `validated-delay-events` → `delivery-alerts` and inspect rejected events in `dead-letter-events`.
 
 Each driver receives five parcels and stops when finished. A new cycle starts once all ten drivers have completed their deliveries.
 
@@ -99,20 +102,20 @@ cd backend
 mvn test
 ```
 
-The suite includes Testcontainers integration tests, Kafka Streams topology tests, and unit tests for routing recovery, delay statistics, activity counters and alert storage. Docker image builds skip test execution.
+The suite covers GPS ingestion, DLQ, Redis recovery, and alert aggregation with Testcontainers, plus unit tests for the simulator and Kafka Streams windows. Docker image builds skip test execution.
 
-Check a running demo with `docker compose ps -a` and http://localhost:8080/actuator/health. See the [technical guide](docs/technical-guide.md) for containerized test commands, API checks, event examples and troubleshooting.
+Check a running demo with `docker compose ps -a` and http://localhost:8080/actuator/health. See the [technical guide](docs/technical-guide.md) for containerized tests, architecture details and troubleshooting.
 
 ## Scope And Tradeoffs
 
 This is a local event-processing demo. Dispatch uses a fixed allocation per cycle; it does not solve route optimization. Replay and Grafana dashboards remain future work; an Actuator Prometheus endpoint is available.
 
-Redis writes, database transactions and Kafka offset commits are not atomic together, so the system does not guarantee end-to-end exactly-once processing. Kafka Streams reads raw GPS records independently of tracking validation/deduplication. Kafka also has no explicitly configured persistent volume in this demo.
+Processing is at least once, with idempotent position, projection and alert updates. This is a local, single-broker demo, not a highly available deployment.
 
 ## Stop Or Update
 
 ```bash
-docker compose down                 # Stop and retain database / Redis / OSRM volumes
+docker compose down                 # Stop and retain Kafka / PostGIS / Redis / OSRM data
 docker compose up -d --build         # Rebuild after source changes
 ```
 

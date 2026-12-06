@@ -1,0 +1,46 @@
+spring:
+  application:
+    name: dashboard-api
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+  task:
+    scheduling:
+      pool:
+        size: 2
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: dashboard-alert-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: com.github.zenkolespadon.delivery.event.DeliveryAlertEvent
+    listener:
+      ack-mode: record
+
+server:
+  port: 8080
+
+app:
+  cors:
+    allowed-origins: ${DASHBOARD_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
+  metrics:
+    simulator-url: ${SIMULATOR_URL:http://localhost:8082}
+    tracking-url: ${TRACKING_URL:http://localhost:8083}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

@@ -43,6 +43,7 @@ export type DriverLiveState = {
     status: DriverStatus;
     eventTimestamp: string;
     sequenceNumber: number;
+    simulationRunId?: string;
 };
 
 export type KafkaActivity = {

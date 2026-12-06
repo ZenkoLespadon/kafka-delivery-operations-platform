@@ -3,6 +3,8 @@ services:
     image: confluentinc/cp-kafka:7.7.1
     ports:
       - "9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -19,6 +21,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
 
       CLUSTER_ID: delivery-local-cluster
     healthcheck:
@@ -26,6 +29,21 @@ services:
       interval: 10s
       timeout: 10s
       retries: 10
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.7.1
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        for topic in gps-events delivery-events eta-updated geofence-events validated-delay-events delivery-alerts; do
+          kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists \
+            --topic "$$topic" --partitions 6 --replication-factor 1
+        done
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists \
+          --topic dead-letter-events --partitions 3 --replication-factor 1
+    depends_on:
+      kafka:
+        condition: service_healthy
 
   kafka-ui:
     image: provectuslabs/kafka-ui:latest
@@ -126,29 +144,70 @@ services:
       retries: 18
       start_period: 20s
 
-  backend:
+  delivery-simulator:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    ports:
-      - "8080:8080"
+      args:
+        SERVICE: delivery-simulator
     environment:
-      SPRING_PROFILES_ACTIVE: docker
-      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/delivery
-      SPRING_DATASOURCE_USERNAME: delivery
-      SPRING_DATASOURCE_PASSWORD: delivery
-      SPRING_DATA_REDIS_HOST: redis
-      SPRING_DATA_REDIS_PORT: 6379
-      APP_ROUTING_OSRM_BASE_URL: http://osrm:5000
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      OSRM_BASE_URL: http://osrm:5000
     depends_on:
-      kafka:
+      kafka-init:
+        condition: service_completed_successfully
+      osrm:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8082; printf 'GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3; read -r -t 4 status <&3; [[ $$status == *' 200 '* ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 60s
+
+  tracking-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: tracking-service
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/delivery
+      POSTGRES_USER: delivery
+      POSTGRES_PASSWORD: delivery
+      REDIS_HOST: redis
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      osrm:
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8083; printf 'GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3; read -r -t 4 status <&3; [[ $$status == *' 200 '* ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 60s
+
+  dashboard-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: dashboard-api
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      REDIS_HOST: redis
+      SIMULATOR_URL: http://delivery-simulator:8082
+      TRACKING_URL: http://tracking-service:8083
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8080; printf 'GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3; read -r -t 4 status <&3; [[ $$status == *' 200 '* ]]"]
@@ -164,10 +223,11 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      backend:
+      dashboard-api:
         condition: service_healthy
 
 volumes:
+  kafka-data:
   postgres-data:
   redis-data:
   osrm-data:

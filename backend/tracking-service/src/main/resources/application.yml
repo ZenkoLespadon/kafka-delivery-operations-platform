@@ -1,0 +1,60 @@
+spring:
+  application:
+    name: tracking-service
+  datasource:
+    url: ${POSTGRES_URL:jdbc:postgresql://localhost:5433/delivery}
+    username: ${POSTGRES_USER:delivery}
+    password: ${POSTGRES_PASSWORD:delivery}
+  flyway:
+    # The single-backend demo used Hibernate to create driver_positions.
+    baseline-on-migrate: true
+    baseline-version: 0
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2s
+  task:
+    scheduling:
+      pool:
+        size: 2
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: tracking-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        max.poll.records: 100
+    listener:
+      ack-mode: record
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+      properties:
+        spring.json.add.type.headers: false
+        max.block.ms: 5000
+        delivery.timeout.ms: 20000
+        request.timeout.ms: 5000
+    streams:
+      application-id: delivery-delay-alert-stream-v1
+      properties:
+        default.key.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
+        statestore.cache.max.bytes: 0
+        commit.interval.ms: 1000
+
+server:
+  port: ${SERVER_PORT:8083}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

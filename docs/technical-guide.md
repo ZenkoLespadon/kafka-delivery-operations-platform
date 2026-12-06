@@ -21,7 +21,7 @@ See [startup details](#run-the-full-demo), [troubleshooting](#troubleshooting), 
 ## What It Demonstrates
 
 - Event-driven backend design with Kafka topics and JSON events.
-- Kafka Streams delay-window aggregation on top of the raw GPS event stream.
+- Kafka Streams delay-window aggregation on validated, deduplicated GPS observations.
 - Real-time state projection from Kafka events into Redis.
 - Geospatial history storage with PostgreSQL/PostGIS.
 - WebSocket push updates for a live operations dashboard.
@@ -67,37 +67,41 @@ Clicking a driver expands the card with detailed live state: speed, active parce
 
 ```mermaid
 flowchart LR
-    Simulator[Delivery simulator<br/>Spring Boot scheduler]
+    Simulator[delivery-simulator]
     Kafka[(Kafka)]
-    Tracking[Tracking service<br/>Spring Kafka consumer]
-    Streams[Kafka Streams<br/>delay window aggregation]
-    AlertConsumer[Dashboard alert consumer]
-    Redis[(Redis<br/>live state)]
-    Postgres[(PostgreSQL + PostGIS<br/>position history)]
-    WS[WebSocket gateway<br/>Spring WebSocket]
-    API[REST API]
+    subgraph TrackingApp[tracking-service]
+        Tracking[GPS consumer]
+        Outbox[Outbox relay]
+        Streams[Kafka Streams]
+    end
+    Redis[(Redis live state)]
+    Postgres[(PostgreSQL / PostGIS)]
+    API[dashboard-api]
     Frontend[Angular + Leaflet]
     OSRM[OSRM routing service]
 
     OSRM --> Simulator
-    Simulator -->|gps-events| Kafka
-    Simulator -->|delivery-events| Kafka
-    Simulator -->|eta-updated / geofence-events| Kafka
-    Kafka --> Tracking
-    Kafka --> Streams
-    Streams -->|delivery-alerts| Kafka
-    Kafka -->|delivery-alerts| AlertConsumer
-    AlertConsumer --> Redis
-    Tracking --> Redis
-    Tracking --> Postgres
+    Simulator -->|GPS, assignment, ETA, geofence| Kafka
+    Kafka -->|gps-events| Tracking
+    Tracking -->|live projection| Redis
+    Tracking -->|positions, cursors, outbox| Postgres
     Tracking -->|dead-letter-events| Kafka
-    Redis --> API
-    Redis --> WS
-    API --> Frontend
-    WS --> Frontend
+    Postgres --> Outbox
+    Outbox -->|validated-delay-events| Kafka
+    Kafka -->|validated-delay-events| Streams
+    Streams -->|delivery-alerts| Kafka
+    Kafka -->|delivery-alerts| API
+    Redis <-->|positions and recent alerts| API
+    API -->|REST and STOMP| Frontend
 ```
 
-Simulator, tracking, stream processing, REST and WebSocket components run inside one Spring Boot application. Diagram nodes represent responsibilities, not separately deployed microservices.
+| Application | Owns | Runtime dependencies |
+| --- | --- | --- |
+| `delivery-simulator` | Driver and parcel cycles, route advance, ETA and geofence simulation | Kafka, OSRM |
+| `tracking-service` | GPS validation, PostGIS history, latest driver cursor, Redis position projection, Kafka Streams delay alerts | Kafka, PostgreSQL, Redis |
+| `dashboard-api` | REST, STOMP, and the recent-alert Redis projection | Kafka, Redis; bounded HTTP polling of the other services for activity counters only |
+
+Each application has its own Spring Boot entry point and Docker image. There are no Java dependencies between the executable modules; `contracts` is a plain JAR with event and read model contracts and a counter helper. Kafka is an independent broker. Kafka Streams is a library running inside `tracking-service`, not another broker or application.
 
 ## Tech Stack
 
@@ -108,7 +112,7 @@ Simulator, tracking, stream processing, REST and WebSocket components run inside
 | Messaging | Kafka |
 | Stream processing | Kafka Streams |
 | Live state | Redis |
-| History | PostgreSQL, PostGIS, Hibernate Spatial |
+| History | PostgreSQL, PostGIS, Flyway, Spring JdbcClient |
 | Routing | OSRM |
 | Local infra | Docker Compose |
 | Testing | JUnit, Spring Boot Test, Testcontainers |
@@ -118,8 +122,8 @@ Simulator, tracking, stream processing, REST and WebSocket components run inside
 
 ```text
 .
-+-- backend/              # Spring Boot backend, simulator, Kafka consumers, Redis/PostGIS projection
-+-- frontend/             # Angular dashboard
++-- backend/              # Maven reactor: contracts, delivery-simulator, tracking-service, dashboard-api
++-- frontend/             # Angular dashboard and Nginx proxy
 +-- docs/screenshots/     # Dashboard screenshots used in this README
 +-- infra/osrm/           # OSRM data location and setup notes
 +-- scripts/              # OSRM preprocessing scripts
@@ -135,7 +139,7 @@ Simulator, tracking, stream processing, REST and WebSocket components run inside
 - Optional for local non-Docker development:
   - Java 21
   - Maven 3.9+
-  - Node.js 22+
+  - Node.js 24 for the frontend (`npm ci`, then `npm run dev` from `frontend/`)
 
 ## First-Time Setup
 
@@ -155,14 +159,16 @@ docker compose up -d
 
 On a fresh clone, Compose builds missing application images automatically. The first start downloads base images, Java/Node dependencies and OSRM data, so it can take several minutes. Maven, npm and Angular caches speed up subsequent builds. After changing source code or pulling updates, run `docker compose up -d --build` to rebuild existing images.
 
-Compose manages container and network names within each project. Run the command from the cloned repository directory. Docker Desktop must be running, internet access is needed on the first start, and the published ports (including 3000 and 8080) must be free. The frontend starts after the backend is healthy.
+The frontend image serves the Angular build with Nginx and proxies `/api/` and `/ws` to `dashboard-api`. The Angular development server proxies the same paths to `localhost:8080`.
 
-The default Compose stack uses its Docker volume rather than the host files generated by the optional scripts. If routing fails, check `docker compose logs osrm-download osrm-init osrm`. The backend waits for OSRM readiness rather than starting with artificial routes.
+Compose manages container and network names within each project. Run the command from the cloned repository directory with Docker running and the published ports free. The frontend starts after the dashboard API is healthy. The one-shot `kafka-init` job creates the application topics before the Java services start.
+
+The default Compose stack uses its Docker volume rather than the host files generated by the optional scripts. If routing fails, check `docker compose logs osrm-download osrm-init osrm`. The simulator waits for OSRM readiness; the dashboard API can start independently.
 
 Open:
 
 - Dashboard: http://localhost:3000
-- Backend health: http://localhost:8080/actuator/health
+- Dashboard API health: http://localhost:8080/actuator/health
 - Kafka UI: http://localhost:8081
 - Prometheus metrics endpoint: http://localhost:8080/actuator/prometheus
 
@@ -180,7 +186,9 @@ docker compose down -v
 
 This also deletes OSRM data: the next start downloads and prepares the road network again. Use `docker compose down` to retain it.
 
-PostgreSQL and Redis data persist in named volumes. Kafka currently has no explicitly configured persistent volume: do not rely on retaining its event log after container recreation. Restarting the backend starts a new simulation and clears the previous live driver projection.
+Kafka, PostgreSQL, Redis and OSRM all use named volumes. Restarting just the simulator starts a new simulation run; the tracker switches the Redis projection when it receives that run's first GPS record. Restarting tracking or the dashboard does not start a new simulation.
+
+When updating an existing installation, Flyway preserves the existing `driver_positions` table. If you also need to keep records from the old broker, identify its mounted data volume before removing the container. Stop the broker and copy the data to the new named `kafka-data` volume; Compose does not import it automatically. Run `docker compose up -d --build --remove-orphans` to replace the old single-backend container without deleting volumes.
 
 ## Troubleshooting
 
@@ -188,10 +196,10 @@ Check service status and initialization logs:
 
 ```bash
 docker compose ps -a
-docker compose logs --tail=80 osrm-download osrm-init osrm backend
+docker compose logs --tail=80 kafka-init osrm-download osrm-init osrm delivery-simulator tracking-service dashboard-api
 ```
 
-- `osrm-download` and `osrm-init` ending with exit code 0 is expected: they are one-time initialization jobs. OSRM and the backend wait for them to succeed.
+- `kafka-init`, `osrm-download` and `osrm-init` ending with exit code 0 is expected: they are initialization jobs.
 - If curl reports `Connection reset by peer` (error 56), download retries retain the partial file. After exhausted retries, run `docker compose up -d` again; avoid deleting volumes.
 - If port 3000 is unavailable, check that startup has completed and that no other application or copy of this demo occupies the published ports.
 - `network ... not found` indicates an existing container references a deleted Docker network. Recover that local installation with `docker compose down` followed by `docker compose up -d`. This keeps named volumes.
@@ -199,7 +207,7 @@ docker compose logs --tail=80 osrm-download osrm-init osrm backend
 
 ## Quick Verification
 
-Backend health:
+Dashboard API health:
 
 ```bash
 curl http://localhost:8080/actuator/health
@@ -225,17 +233,17 @@ Kafka topics to inspect in Kafka UI:
 
 - `gps-events`
 - `delivery-events`
-- `driver-events`
 - `eta-updated`
 - `geofence-events`
+- `validated-delay-events`
 - `delivery-alerts`
 - `dead-letter-events`
 
 Redis keys to inspect:
 
-- `driver:{driverId}:state`
-- `driver:{driverId}:last-event`
-- `processed:event:{eventId}`
+- `{tracking:live:v1}:drivers`: hash of latest positions keyed by driver ID.
+- `{tracking:live:v1}:run` and `{tracking:live:v1}:versions`: active session and per-driver versions.
+- `{dashboard:alerts:v1}:index` and `{dashboard:alerts:v1}:payloads`: recent alerts, keyed by alert ID.
 
 PostgreSQL table to inspect:
 
@@ -275,29 +283,24 @@ limit 10;
 
 ## Event Flow
 
-1. The simulator assigns parcels to drivers and publishes assignment events.
-2. Drivers move along OSRM road routes. Failed routing requests are retried and reported instead of silently generating artificial routes.
-3. GPS events are published to `gps-events`.
-4. A Spring Kafka tracking consumer validates events.
-5. Invalid events go to `dead-letter-events`.
-6. Duplicate events are ignored using Redis `processed:event:{eventId}` keys.
-7. Out-of-order events are detected using each driver's last sequence/timestamp state.
-8. Valid events update Redis live state.
-9. Valid events are persisted to PostgreSQL/PostGIS.
-10. A Kafka Streams topology consumes `gps-events`, groups delayed events by driver in one-minute windows, and publishes aggregated delay alerts to `delivery-alerts`.
-11. The dashboard receives live state through WebSocket broadcasts.
+1. The simulator calculates both OSRM route legs in a bounded worker pool and publishes assignments once a plan is ready. A failed request leaves the parcel queued while other drivers continue.
+2. The simulator moves drivers using elapsed time and publishes `gps-events` keyed by driver ID. Its configured tick interval is two seconds.
+3. Tracking validates the Kafka key and GPS payload. Invalid JSON, unsupported versions and too-old positions go to `dead-letter-events` with their original payload and source topic/partition/offset in the DLQ ID.
+4. Tracking locks the driver's PostgreSQL cursor, inserts history once per `eventId`, and commits the live cursor and eligible delay observation in the same transaction. An out-of-order position up to 30 seconds behind the latest is history-only.
+5. After commit, tracking updates Redis using an atomic run/version check. A Kafka retry can repair an interrupted update; the tracker also periodically rebuilds missing live state from PostgreSQL.
+6. The outbox relay waits for Kafka acknowledgement before deleting a pending row. Kafka Streams groups the observations into event-time windows. The dashboard API acknowledges alerts only after writing them to Redis, then exposes their latest versions over REST and STOMP.
 
 ## Kafka Architecture
 
-The demo is built around Kafka as the central event backbone. The backend deliberately keeps the service count small, but the internal boundaries still follow an event-driven model:
+Kafka is the event backbone. Simulator and tracking do not call each other over HTTP:
 
 | Topic | Producer | Consumer | Purpose |
 | --- | --- | --- | --- |
-| `gps-events` | Delivery simulator | Tracking consumer, Kafka Streams | Raw driver telemetry stream. |
+| `gps-events` | Delivery simulator | Tracking consumer | Raw driver telemetry keyed by driver ID. |
 | `delivery-events` | Delivery simulator | Kafka UI / future services | Delivery assignment lifecycle events. |
-| `driver-events` | Reserved | Future services | Driver lifecycle events. |
 | `eta-updated` | Delivery simulator | Kafka UI / future services | ETA updates generated during movement. |
 | `geofence-events` | Delivery simulator | Kafka UI / future services | Pickup/dropoff arrival events. |
+| `validated-delay-events` | Tracking outbox relay | Kafka Streams | Observations from new, validated positions eligible for live state. |
 | `delivery-alerts` | Kafka Streams | Dashboard alert consumer | Aggregated operational alerts. |
 | `dead-letter-events` | Tracking consumer | Kafka UI / future replay tooling | Invalid or rejected input events. |
 
@@ -314,20 +317,19 @@ The dashboard exposes this Kafka activity directly:
 The project includes a focused Kafka Streams topology:
 
 ```text
-gps-events
-  -> filter events with delaySeconds > 0
-  -> key by driverId
-  -> one-minute window aggregation
-  -> count delayed GPS events, max delay, average delay
+validated-delay-events
+  -> group by (simulationRunId, driverId)
+  -> one-minute event-time windows with a 30-second grace period
+  -> count unique observations, max delay, average delay
   -> publish DRIVER_DELAY_WINDOW alerts to delivery-alerts
 ```
 
 Alert rules:
 
-- `WARNING`: at least 3 delayed GPS events for the same driver in a one-minute window.
+- `WARNING`: at least 3 distinct delayed observations for the same driver in a one-minute window.
 - `CRITICAL`: max delay reaches 5 minutes or more in the window.
 
-This keeps the stream processing scope small but meaningful: the raw telemetry stream is transformed into operational delay alerts without querying Redis or PostgreSQL.
+An alert ID identifies a driver and window within a simulation run. Subsequent aggregate updates keep the same ID. The topology itself does not query Redis or PostgreSQL.
 
 ### Example Events
 
@@ -349,7 +351,10 @@ This keeps the stream processing scope small but meaningful: the raw telemetry s
   "delaySeconds": 90,
   "eventTimestamp": "2026-07-06T10:15:00Z",
   "producedAt": "2026-07-06T10:15:01Z",
-  "sequenceNumber": 123
+  "sequenceNumber": 123,
+  "schemaVersion": 1,
+  "simulationRunId": "run-1",
+  "simulationStartedAt": "2026-07-06T10:00:00Z"
 }
 ```
 
@@ -357,13 +362,13 @@ This keeps the stream processing scope small but meaningful: the raw telemetry s
 
 ```json
 {
-  "eventId": "delay-window-driver_4-1783332900000-3",
+  "eventId": "delay-window-run-1:driver_4:1783332900000",
   "alertType": "DRIVER_DELAY_WINDOW",
   "driverId": "driver_4",
-  "deliveryId": "delivery_18",
-  "message": "Driver driver_4 accumulated 3 delayed GPS events in the last minute. Max delay=180 seconds, average delay=150 seconds",
+  "deliveryId": null,
+  "message": "Driver driver_4: 3 delayed observations in a one-minute window. Max delay = 180 s, average delay = 150 s.",
   "severity": "WARNING",
-  "eventTimestamp": "2026-07-06T10:16:00Z"
+  "eventTimestamp": "2026-07-06T10:15:40Z"
 }
 ```
 
@@ -371,10 +376,10 @@ This keeps the stream processing scope small but meaningful: the raw telemetry s
 
 ```json
 {
-  "deadLetterId": "dlq_001",
+  "deadLetterId": "gps-events-2-42",
   "originalEventId": "evt_invalid_001",
   "originalEventType": "GpsEvent",
-  "reason": "Invalid GPS coordinates",
+  "reason": "Invalid GPS or route coordinates",
   "payload": "{...}",
   "failedAt": "2026-07-06T10:17:00Z"
 }
@@ -392,7 +397,9 @@ The current persisted history focuses on driver positions:
 - driver status
 - event timestamp
 - produced timestamp
-- sequence number
+- sequence number and simulation run ID
+
+The `tracking_driver_cursor` table stores the latest accepted position and its serialized dashboard projection per driver. The `gps_delay_outbox` table holds observations that still need to reach Kafka.
 
 Live Redis state contains the richer dashboard projection: parcel id, pickup/dropoff, route geometry, ETA, delay, traffic, progress and cycle counters.
 
@@ -408,7 +415,7 @@ mvn test
 To run unit/topology tests without starting integration containers:
 
 ```bash
-mvn '-Dtest=!DeliveryBackendIntegrationTest' test
+mvn '-Dtest=!*IntegrationTest' test
 ```
 
 Alternatively, from the repository root on Docker Desktop, run Maven in a container (Bash syntax):
@@ -441,34 +448,33 @@ These containerized commands use Docker Desktop's `host.docker.internal` network
 
 The test suite includes:
 
-- Kafka production/consumption integration test.
-- Kafka consumer projection test into PostgreSQL and Redis.
-- Kafka Streams topology tests from `gps-events` to `delivery-alerts` with `TopologyTestDriver`.
-- Unit tests for delay statistics, Kafka activity counters and the recent-alert repository.
-- OSRM client tests for transient failure recovery and explicit routing failure.
+- Testcontainers coverage for Kafka ingestion, PostGIS storage, Redis projection recovery, DLQ and the delay outbox.
+- Kafka Streams topology tests for thresholds, duplicate observations, session isolation and late records.
+- Redis integration test for recent alert updates and retention.
+- Simulator tests for independent route planning, OSRM failure recovery and projected delay.
 
 Compile the frontend and backend images (these builds skip backend test execution):
 
 ```bash
-docker compose build backend frontend
+docker compose build delivery-simulator tracking-service dashboard-api frontend
 ```
 
 ## Design Choices
 
-- One backend service is used for the MVP instead of splitting into many microservices. This keeps the project easier to run locally while still showing Kafka-based event flow.
+- Three applications are enough to demonstrate ownership and independent restarts. Kafka Streams stays with tracking; there is no separate dispatcher or Streams deployment.
 - Redis stores live state only. PostgreSQL/PostGIS stores historical positions.
-- OSRM provides realistic route geometry. Compose waits for a successful routing response before starting the backend. When OSRM is enabled, routing failures are retried and then reported explicitly. Artificial routes are only available when OSRM is explicitly disabled.
+- OSRM provides realistic route geometry. Compose waits for a successful routing response before starting the simulator. Artificial routes are only available when OSRM is explicitly disabled.
 - Delivery assignment is intentionally simple: parcels are distributed across drivers for a fixed cycle. This avoids turning the MVP into a complex routing optimization project.
 - The dashboard is operational rather than marketing-oriented: dense state, sorting, map interaction and live metrics.
 
 ## Known Limitations
 
 - Kafka Streams is intentionally limited to delay-window alert aggregation. Most state projection is still handled by Spring Kafka consumers for MVP simplicity.
-- Prometheus is exposed by the backend, but Grafana dashboards are not yet included.
+- Spring Actuator exposes Prometheus-format metrics; a Prometheus/Grafana deployment is not included.
 - Replay of a completed delivery is not implemented yet.
 - Assignment optimization is intentionally basic for the MVP.
-- Redis deduplication, PostgreSQL persistence and Kafka offset commits do not form a single atomic transaction; the demo does not guarantee end-to-end exactly-once processing.
-- The Kafka Streams topology reads raw `gps-events` independently of tracking validation and Redis deduplication. Its aggregates count received records, including duplicates if injected.
+- Kafka, PostgreSQL and Redis do not share a transaction. The tracking pipeline expects at-least-once delivery for Kafka-acknowledged input, and projections are idempotent. The simulator does not durably buffer messages that it could not publish to Kafka.
+- There is one simulated fleet and one Kafka broker. The local demo is not designed for high availability or multiple active simulator instances.
 - The demo has no authentication and uses development database credentials. It is intended for local demonstration.
 
 ## Possible Next Steps

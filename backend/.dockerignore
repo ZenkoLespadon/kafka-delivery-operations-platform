@@ -1,5 +1,5 @@
 .git
 .idea
-target
+**/target
 *.iml
 *.log

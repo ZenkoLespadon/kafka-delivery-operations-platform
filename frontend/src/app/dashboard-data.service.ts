@@ -92,7 +92,7 @@ export class DashboardDataService {
         const previous = new Map(this.drivers().map((driver) => [driver.driverId, driver]));
         const current = drivers.map((driver) => {
             const old = previous.get(driver.driverId);
-            if (!old) return driver;
+            if (!old || old.simulationRunId !== driver.simulationRunId) return driver;
             return old.sequenceNumber > driver.sequenceNumber
                 || Date.parse(old.eventTimestamp) > Date.parse(driver.eventTimestamp) ? old : driver;
         });

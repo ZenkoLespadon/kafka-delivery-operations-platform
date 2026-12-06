@@ -32,4 +32,4 @@ Then start the stack with OSRM:
 docker compose up -d --build
 ```
 
-If automatic preparation fails, inspect `docker compose logs osrm-download osrm-init osrm`, fix the reported cause and rerun Compose. The backend will not start until routing is healthy. When OSRM is enabled, failed routing requests are retried and reported rather than replaced with artificial routes.
+If automatic preparation fails, inspect `docker compose logs osrm-download osrm-init osrm`, fix the reported cause and rerun Compose. The delivery simulator waits for routing to be healthy. When OSRM is enabled, failed requests leave parcels queued for retry without blocking the GPS loop or replacing their routes with straight lines.

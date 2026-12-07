@@ -229,6 +229,8 @@ Expected live state after startup:
 - Driver positions update every few seconds.
 - Active routes have `routeSource = OSRM` and a multi-point `routeGeometry`.
 
+The dashboard loads the observed GPS trail on initial display and backfills missing sequences after a reconnect or a tab resume. `GET /api/drivers/{driverId}/trail` accepts `runId`, `deliveryId`, optional `from`, and `through` (inclusive sequence bounds). The dashboard API checks the active assignment in Redis and forwards the read to the tracking service, which queries PostGIS. The map keeps up to 1,000 recent samples per active delivery and never connects across missing or implausible samples. The planned OSRM route is a separate layer.
+
 Kafka topics to inspect in Kafka UI:
 
 - `gps-events`

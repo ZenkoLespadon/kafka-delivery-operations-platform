@@ -2,11 +2,16 @@ import { HttpClient } from "@angular/common/http";
 import { DestroyRef, Injectable, inject, signal } from "@angular/core";
 import { Client } from "@stomp/stompjs";
 import { Subscription } from "rxjs";
+import { TRAIL_LIMIT, activeTrailKey, mergeTrail, trailSegments } from "../lib/driver-trail";
+import type { DriverTrail, TrailPosition } from "../lib/driver-trail";
 import type { DeliveryAlert, DriverLiveState, KafkaActivity } from "../types/driver";
 
-export type DriverTrail = {
-    deliveryId: string;
-    points: [number, number][];
+type ActiveTrail = {
+    key: string;
+    positions: TrailPosition[];
+    neededFrom?: number;
+    request?: Subscription;
+    retryAt?: number;
 };
 
 @Injectable()
@@ -19,6 +24,7 @@ export class DashboardDataService {
     private readonly connectionState = signal(false);
     private readonly lastUpdateState = signal<string | null>(null);
     private snapshotRequests = new Subscription();
+    private readonly activeTrails = new Map<string, ActiveTrail>();
     private readonly revisions = { drivers: 0, activity: 0, alerts: 0 };
 
     readonly drivers = this.driverState.asReadonly();
@@ -50,8 +56,14 @@ export class DashboardDataService {
             onWebSocketClose: () => this.connectionState.set(false)
         });
 
+        const resume = () => {
+            if (document.visibilityState === "visible") this.loadSnapshots();
+        };
+        document.addEventListener("visibilitychange", resume);
         inject(DestroyRef).onDestroy(() => {
+            document.removeEventListener("visibilitychange", resume);
             this.snapshotRequests.unsubscribe();
+            for (const trail of this.activeTrails.values()) trail.request?.unsubscribe();
             void client.deactivate();
         });
         this.loadSnapshots();
@@ -97,25 +109,67 @@ export class DashboardDataService {
                 || Date.parse(old.eventTimestamp) > Date.parse(driver.eventTimestamp) ? old : driver;
         });
 
-        const previousTrails = this.trails();
-        const trails: Record<string, DriverTrail> = {};
+        const activeDrivers = new Set<string>();
         for (const driver of current) {
-            if (!driver.deliveryId || driver.deliveryStatus === "DELIVERED") {
-                continue;
+            const key = activeTrailKey(driver);
+            if (key === null) continue;
+            activeDrivers.add(driver.driverId);
+            let trail = this.activeTrails.get(driver.driverId);
+            if (trail?.key !== key) {
+                trail?.request?.unsubscribe();
+                trail = { key, positions: [], neededFrom: 0 };
+                this.activeTrails.set(driver.driverId, trail);
             }
-            const previousTrail = previousTrails[driver.driverId];
-            const points = previousTrail?.deliveryId === driver.deliveryId ? previousTrail.points : [];
-            const last = points.at(-1);
-            const position: [number, number] = [driver.lat, driver.lng];
-            trails[driver.driverId] = {
-                deliveryId: driver.deliveryId,
-                points: last?.[0] === driver.lat && last[1] === driver.lng
-                    ? points
-                    : [...points, position].slice(-80)
-            };
+            const last = trail.positions.at(-1);
+            const { sequenceNumber, eventTimestamp, lat, lng } = driver;
+            if (!last || sequenceNumber > last.sequenceNumber) {
+                if (last && sequenceNumber > last.sequenceNumber + 1) {
+                    trail.neededFrom = Math.min(trail.neededFrom ?? Infinity, last.sequenceNumber + 1);
+                }
+                trail.positions.push({ sequenceNumber, eventTimestamp, lat, lng });
+                if (trail.positions.length > TRAIL_LIMIT) trail.positions.shift();
+            }
+        }
+        for (const [id, trail] of this.activeTrails) {
+            if (activeDrivers.has(id)) continue;
+            trail.request?.unsubscribe();
+            this.activeTrails.delete(id);
         }
         this.driverState.set(current);
-        this.trailState.set(trails);
+        this.publishTrails();
+        for (const driver of current) {
+            const trail = this.activeTrails.get(driver.driverId);
+            if (trail) this.loadTrail(driver, trail);
+        }
         this.lastUpdateState.set(new Date().toLocaleTimeString());
     };
+
+    private loadTrail(driver: DriverLiveState, trail: ActiveTrail): void {
+        const from = trail.neededFrom;
+        if (from === undefined || trail.request || Date.now() < (trail.retryAt ?? 0)
+                || !driver.simulationRunId || !driver.deliveryId) return;
+        trail.neededFrom = undefined;
+        const request = new Subscription();
+        trail.request = request;
+        request.add(this.http.get<TrailPosition[]>(`/api/drivers/${encodeURIComponent(driver.driverId)}/trail`, {
+            params: { runId: driver.simulationRunId, deliveryId: driver.deliveryId, from, through: driver.sequenceNumber }
+        }).subscribe({
+            next: (history) => {
+                if (this.activeTrails.get(driver.driverId) !== trail) return;
+                trail.positions = mergeTrail(history, trail.positions);
+                this.publishTrails();
+            },
+            error: () => {
+                trail.request = undefined;
+                trail.neededFrom = Math.min(trail.neededFrom ?? Infinity, from);
+                trail.retryAt = Date.now() + 5000;
+            },
+            complete: () => { trail.request = undefined; }
+        }));
+    }
+
+    private publishTrails(): void {
+        this.trailState.set(Object.fromEntries(Array.from(this.activeTrails, ([id, trail]) =>
+            [id, trailSegments(trail.positions)])));
+    }
 }

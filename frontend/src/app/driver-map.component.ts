@@ -3,7 +3,7 @@ import L from "leaflet";
 import { getDriverColor } from "../lib/driverColor";
 import { formatDelay, formatEta, formatPoint, formatTime, getDelayLevel } from "../lib/driver-display";
 import type { DriverLiveState, GeoPoint } from "../types/driver";
-import type { DriverTrail } from "./dashboard-data.service";
+import type { DriverTrail } from "../lib/driver-trail";
 
 const CENTER: L.LatLngTuple = [43.6045, 1.4440];
 const BASE_ZOOM = 12;
@@ -78,7 +78,7 @@ export class DriverMapComponent {
         const border = delay === "danger" ? "#ef4444" : delay === "warning" ? "#facc15" : "#f8fafc";
         const route = driver.deliveryId ? driver.routeGeometry : [];
         const active = route.length > 1;
-        const trailPoints = trail?.points ?? [];
+        const trailSegments = trail?.segments ?? [];
 
         layers.marker.setLatLng(position).setRadius(selected ? 12 : 8).setStyle({
             color: border, weight: selected ? 4 : 2, fillColor: color, fillOpacity: 1
@@ -86,11 +86,11 @@ export class DriverMapComponent {
         layers.route.setLatLngs(route.map(toLatLng)).setStyle({
             color, weight: selected ? 6 : 3, opacity: selected ? 0.85 : 0.55
         });
-        layers.trail.setLatLngs(trailPoints).setStyle({
+        layers.trail.setLatLngs(trailSegments).setStyle({
             color, weight: selected ? 7 : 4, opacity: selected ? 0.95 : 0.82
         });
         showLayer(map, layers.route, active);
-        showLayer(map, layers.trail, trailPoints.length > 1);
+        showLayer(map, layers.trail, trailSegments.length > 0);
         showLayer(map, layers.pickup, active && !!driver.pickup);
         showLayer(map, layers.dropoff, active && !!driver.dropoff);
         if (driver.pickup) {

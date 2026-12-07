@@ -82,6 +82,20 @@ class TrackingIntegrationTest {
     }
 
     @Test
+    void loadsOnlyTheRequestedDriverRunDeliveryAndSequenceRange() {
+        insertTrailPoint("newer", "trail-driver", "trail-run", "trail-current", 13);
+        insertTrailPoint("current", "trail-driver", "trail-run", "trail-current", 12);
+        insertTrailPoint("older", "trail-driver", "trail-run", "trail-current", 11);
+        insertTrailPoint("previous-delivery", "trail-driver", "trail-run", "trail-previous", 11);
+        insertTrailPoint("previous-run", "trail-driver", "trail-old-run", "trail-current", 10);
+        insertTrailPoint("other-driver", "trail-other", "trail-run", "trail-current", 10);
+        insertTrailPoint("outside-window", "trail-driver", "trail-run", "trail-current", 9);
+
+        assertThat(positions.trail("trail-driver", "trail-run", "trail-current", 10, 12))
+                .extracting(TrailPosition::sequenceNumber).containsExactly(11L, 12L);
+    }
+
+    @Test
     void repairsProjectionWhenAPersistedEventIsRetriedAndAfterRedisLosesState() throws Exception {
         Instant now = Instant.now();
         var run = new Run("recovery", now.minusSeconds(120));
@@ -170,6 +184,15 @@ class TrackingIntegrationTest {
             assertThat(live.delayedSince()).isEqualTo(now.plusSeconds(3));
             assertThat(live.criticallyDelayedSince()).isEqualTo(now.plusSeconds(3));
         });
+    }
+
+    private void insertTrailPoint(String id, String driver, String run, String delivery, long sequence) {
+        jdbc.sql("""
+                INSERT INTO driver_positions (event_id, driver_id, simulation_run_id, delivery_id,
+                    location, speed_kmh, status, event_timestamp, produced_at, sequence_number)
+                VALUES (?, ?, ?, ?, ST_SetSRID(ST_MakePoint(1.444, 43.6045), 4326), 20,
+                    'DRIVING', now(), now(), ?)
+                """).params("trail-" + id, driver, run, delivery, sequence).update();
     }
 
     private void send(GpsEvent event) throws Exception {

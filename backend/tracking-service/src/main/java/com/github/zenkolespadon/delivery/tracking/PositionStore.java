@@ -17,6 +17,7 @@ import java.util.Optional;
 
 @Repository
 public class PositionStore {
+    private static final int TRAIL_LIMIT = 1_000;
     private static final RowMapper<LivePosition> CURSOR = (row, index) -> new LivePosition(
             row.getString("driver_id"), row.getString("run_version"),
             row.getObject("event_timestamp", OffsetDateTime.class).toInstant(),
@@ -68,6 +69,21 @@ public class PositionStore {
                 SELECT * FROM tracking_driver_cursor
                 WHERE run_version = (SELECT max(run_version) FROM tracking_driver_cursor)
                 """).query(CURSOR).list();
+    }
+
+    List<TrailPosition> trail(String driverId, String runId, String deliveryId, long from, long through) {
+        return jdbc.sql("""
+                SELECT DISTINCT ON (sequence_number)
+                    sequence_number, event_timestamp, ST_Y(location) AS lat, ST_X(location) AS lng
+                FROM driver_positions
+                WHERE driver_id = :driver AND simulation_run_id = :run AND delivery_id = :delivery
+                  AND sequence_number BETWEEN :first AND :through
+                ORDER BY sequence_number, id
+                """).param("driver", driverId).param("run", runId).param("delivery", deliveryId)
+                .param("first", Math.max(from, through - (TRAIL_LIMIT - 1L))).param("through", through)
+                .query((row, index) -> new TrailPosition(row.getLong("sequence_number"),
+                        row.getObject("event_timestamp", OffsetDateTime.class).toInstant(),
+                        row.getDouble("lat"), row.getDouble("lng"))).list();
     }
 
     private boolean insertPosition(GpsEvent event) {

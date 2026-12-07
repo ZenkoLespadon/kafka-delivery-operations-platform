@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "ng serve --port 3000 --proxy-config proxy.conf.json",
-    "build": "ng build"
+    "build": "ng build",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@angular/common": "~21.2.0",
